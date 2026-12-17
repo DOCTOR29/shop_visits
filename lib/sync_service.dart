@@ -68,20 +68,20 @@ class SyncService extends ChangeNotifier {
   }
 
   Future<bool> _syncPending() async {
-    final List<Visit> pending;
+    final List<String> pending;
     try {
-      pending = await database.pending();
+      pending = await database.pendingIds();
     } on Exception catch (error) {
       debugPrint('Could not read the sync queue: $error');
       return false;
     }
 
     var allSynced = true;
-    for (final visit in pending) {
+    for (final id in pending) {
       if (_disposed) break;
-      final error = await _send(visit);
+      final error = await _send(id);
       try {
-        await database.recordAttempt(visit, error: error);
+        await database.recordAttempt(id, error: error);
         if (error == null) {
           _seconds = 2;
         } else {
@@ -97,7 +97,15 @@ class SyncService extends ChangeNotifier {
     return allSynced;
   }
 
-  Future<String?> _send(Visit visit) async {
+  Future<String?> _send(String id) async {
+    // One unreadable row must not prevent delivery of the rest of the queue.
+    final Visit visit;
+    try {
+      visit = await database.read(id);
+    } catch (_) {
+      return 'Could not read this visit on the phone';
+    }
+
     try {
       await _api.send(visit);
       return null;

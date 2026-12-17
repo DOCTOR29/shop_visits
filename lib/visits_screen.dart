@@ -147,15 +147,15 @@ class _VisitsScreenState extends State<VisitsScreen> {
 
 class _VisitRow extends StatelessWidget {
   const _VisitRow(this.visit);
-  final Visit visit;
+  final VisitPreview visit;
 
   @override
   Widget build(BuildContext context) {
     final time = TimeOfDay.fromDateTime(
       visit.createdAt.toLocal(),
     ).format(context);
-    final (icon, status) = switch ((visit.syncedAt, visit.lastError)) {
-      (DateTime _, _) => (Icons.cloud_done_outlined, 'Synced'),
+    final (icon, status) = switch ((visit.synced, visit.lastError)) {
+      (true, _) => (Icons.cloud_done_outlined, 'Synced'),
       (_, String error) => (Icons.sync_problem, 'Retrying — $error'),
       _ => (Icons.schedule, 'Waiting to sync'),
     };
@@ -165,7 +165,7 @@ class _VisitRow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(visit.shopName, style: Theme.of(context).textTheme.titleLarge),
-          Text('${visit.outcome.label} · $time'),
+          Text('${visit.outcomeLabel} · $time'),
           if (visit.note.isNotEmpty)
             Text(visit.note, maxLines: 2, overflow: TextOverflow.ellipsis),
           const SizedBox(height: 8),

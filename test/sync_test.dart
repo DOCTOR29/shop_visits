@@ -54,14 +54,15 @@ void main() {
     await db.insert(first);
     api.offline = true;
     await sync.flush();
-    final failed = (await db.pending()).single;
+    expect(await db.pendingIds(), [first.id]);
+    final failed = await db.read(first.id);
     expect(failed.lastError, 'No connection');
     expect(failed.attempts, 1);
 
     api.offline = false;
     await sync.flush();
-    expect(await db.pending(), isEmpty);
-    final saved = Visit.fromRow((await db.db.query('visits')).single);
+    expect(await db.pendingIds(), isEmpty);
+    final saved = await db.read(first.id);
     expect(saved.syncedAt, isNotNull);
     expect(saved.attempts, 2);
     expect(saved.lastError, isNull);
@@ -71,13 +72,13 @@ void main() {
     await db.insert(first);
     api.loseReply = true;
     await sync.flush();
-    expect(await db.pending(), hasLength(1));
+    expect(await db.pendingIds(), hasLength(1));
     expect(await db.db.query('receipts'), hasLength(1));
     api.loseReply = false;
     await sync.flush();
     expect(api.sent, [first.id, first.id]);
     expect(await db.db.query('receipts'), hasLength(1));
-    expect(await db.pending(), isEmpty);
+    expect(await db.pendingIds(), isEmpty);
   });
 
   test('overlapping flushes deliver each visit once', () async {
@@ -99,7 +100,7 @@ void main() {
       api.pause!.complete();
       await active;
       expect(api.sent, [first.id, second.id]);
-      expect(await db.pending(), isEmpty);
+      expect(await db.pendingIds(), isEmpty);
     },
   );
 
@@ -109,9 +110,69 @@ void main() {
     api.reject = first.id;
     await Future.wait([sync.flush(), sync.flush()]);
     expect(api.sent, unorderedEquals([first.id, second.id]));
-    expect((await db.pending()).single.id, first.id);
+    expect((await db.pendingIds()).single, first.id);
     expect((await db.db.query('receipts')).single['id'], second.id);
   });
+
+  test(
+    'a row that cannot be decoded stays pending without blocking the next',
+    () async {
+      await db.insert(first);
+      await db.insert(second);
+      await db.db.update(
+        'visits',
+        {'outcome': 'unknown'},
+        where: 'id = ?',
+        whereArgs: [first.id],
+      );
+      await sync.flush();
+
+      expect(api.sent, [second.id]);
+      expect(await db.pendingIds(), [first.id]);
+      expect((await db.read(second.id)).syncedAt, isNotNull);
+      final summary = await db.summary(first.createdAt);
+      expect(summary.pending, 1);
+      expect(
+        summary.today.map((row) => row.outcomeLabel),
+        contains('Unknown outcome'),
+      );
+    },
+  );
+
+  test('a preview never replaces the full saved note', () async {
+    final note = '€' * 1000000;
+    final visit = Visit(shopName: 'Shop', outcome: Outcome.noOrder, note: note);
+    await db.insert(visit);
+    final preview = (await db.summary(visit.createdAt)).today.single;
+    expect(preview.note.length, lessThan(note.length));
+    expect((await db.read(visit.id)).note, note);
+  });
+
+  test(
+    'restart between acceptance and acknowledgement reuses the receipt',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('visits');
+      addTearDown(() => dir.delete(recursive: true));
+      final path = '${dir.path}/visits.db';
+      final original = await VisitDatabase.open(path: path);
+      await original.insert(first);
+      await ControlledApi(original.db).send(first);
+      // Simulate process death before recordAttempt runs.
+      await original.db.close();
+
+      final reopened = await VisitDatabase.open(path: path);
+      addTearDown(reopened.db.close);
+      final server = ControlledApi(reopened.db);
+      final restarted = SyncService(reopened, server);
+      addTearDown(restarted.dispose);
+      expect(await reopened.pendingIds(), [first.id]);
+      expect(await reopened.db.query('receipts'), hasLength(1));
+      await restarted.flush();
+      expect(server.sent, [first.id]);
+      expect(await reopened.pendingIds(), isEmpty);
+      expect(await reopened.db.query('receipts'), hasLength(1));
+    },
+  );
 
   test('pending visit and offline setting survive reopening a file', () async {
     final dir = await Directory.systemTemp.createTemp('visits');
@@ -124,7 +185,8 @@ void main() {
 
     final reopened = await VisitDatabase.open(path: path);
     addTearDown(reopened.db.close);
-    expect((await reopened.pending()).single.toRow(), first.toRow());
+    expect(await reopened.pendingIds(), [first.id]);
+    expect((await reopened.read(first.id)).toRow(), first.toRow());
     expect(await reopened.readOffline(), isTrue);
   });
 

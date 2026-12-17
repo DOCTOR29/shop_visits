@@ -10,6 +10,16 @@ enum Outcome {
   final String label;
 }
 
+// A truncated preview must never be passed to the API as a complete visit.
+typedef VisitPreview = ({
+  String shopName,
+  String outcomeLabel,
+  String note,
+  DateTime createdAt,
+  bool synced,
+  String? lastError,
+});
+
 class Visit {
   Visit({
     required this.shopName,
