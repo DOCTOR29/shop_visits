@@ -1,12 +1,51 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'sync_service.dart';
 import 'visit.dart';
 import 'visit_form_screen.dart';
 
-class VisitsScreen extends StatelessWidget {
-  const VisitsScreen(this.sync, {super.key});
+class VisitsScreen extends StatefulWidget {
+  const VisitsScreen(this.sync, {super.key, this.now = DateTime.now});
   final SyncService sync;
+  final DateTime Function() now;
+
+  @override
+  State<VisitsScreen> createState() => _VisitsScreenState();
+}
+
+class _VisitsScreenState extends State<VisitsScreen> {
+  SyncService get sync => widget.sync;
+  late final AppLifecycleListener _lifecycle;
+  Timer? _midnight;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleMidnight();
+    _lifecycle = AppLifecycleListener(onResume: _refreshDay);
+  }
+
+  void _scheduleMidnight() {
+    _midnight?.cancel();
+    final now = widget.now().toLocal();
+    // The next local midnight may be less or more than 24 hours away.
+    final tomorrow = DateTime(now.year, now.month, now.day + 1);
+    _midnight = Timer(tomorrow.difference(now), _refreshDay);
+  }
+
+  void _refreshDay() {
+    _scheduleMidnight();
+    setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _midnight?.cancel();
+    _lifecycle.dispose();
+    super.dispose();
+  }
 
   Future<void> _setOffline(BuildContext context, bool value) async {
     try {
@@ -43,7 +82,7 @@ class VisitsScreen extends StatelessWidget {
         child: ListenableBuilder(
           listenable: sync,
           builder: (context, _) => FutureBuilder(
-            future: sync.database.summary(DateTime.now()),
+            future: sync.database.summary(widget.now()),
             builder: (context, snapshot) {
               if (snapshot.hasError) {
                 return Center(

@@ -22,7 +22,7 @@ Startup, resume, save, **Sync now**, coming online and a retry timer all call
 `flush()`. Concurrent calls share one operation. Saving or coming online during a
 pass requests another scan so new work cannot get stranded. A failure leaves the
 row pending and processing continues. One timer retries after 2, 4, 8, 16, 32
-then 60 seconds. Success resets the delay. A drained queue has no timer.
+then 60 seconds. Success resets the delay. A drained queue has no retry timer.
 
 Delivery is at least once. The stub commits a receipt keyed by the phone-generated
 ID before the client records success. A lost reply can cause another send, but
@@ -32,10 +32,10 @@ the unique ID prevents a second receipt. No in-progress flag survives a crash.
 
 Run `flutter test`. Tests use `sqflite_common_ffi` for real SQLite and `fake_async`
 to advance retry timers without sleeping. They cover failure isolation, retries,
-lost replies, concurrent saves and flushes, reopening a file, local day boundaries
+lost replies, concurrent saves and flushes, reopening a file, midnight rollover
 and preserving form input on a failed write.
 
-Flutter stable 3.44.2 passed `dart format .`, `flutter analyze` and all nine tests.
+Flutter stable 3.44.2 passed `dart format .`, `flutter analyze` and all ten tests.
 The Android emulator retained both pending visits across force-stop and synced
 both after reconnecting. The iPhone 17 simulator launched to the empty list.
 The iOS debug simulator build also passed.
@@ -43,8 +43,9 @@ The iOS debug simulator build also passed.
 ## Limits and next step
 
 The stub keeps receipts on the same phone. Uninstalling can erase all data.
-Sync runs only while the app is running. The day refreshes on resume or the next
-list update. iOS targets 15+ and debug builds with the iOS 27 simulator SDK use
+Sync runs only while the app is running. A separate one-shot timer refreshes the
+list at local midnight without starting sync. The app recalculates the next
+midnight on resume. iOS targets 15+ and debug builds with the iOS 27 simulator SDK use
 arm64 to work around Xcode's architecture check.
 
 Next, replace the stub with an endpoint that enforces the same unique visit ID.
