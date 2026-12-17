@@ -107,7 +107,8 @@ void main() {
     await db.insert(first);
     await db.insert(second);
     api.reject = first.id;
-    await sync.flush();
+    await Future.wait([sync.flush(), sync.flush()]);
+    expect(api.sent, unorderedEquals([first.id, second.id]));
     expect((await db.pending()).single.id, first.id);
     expect((await db.db.query('receipts')).single['id'], second.id);
   });

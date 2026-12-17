@@ -23,6 +23,9 @@ class SyncService extends ChangeNotifier {
 
   Future<void> save(Visit visit) async {
     await database.insert(visit);
+    // A save can land after the active pass took its SQLite snapshot.
+    _runAgain = true;
+    if (syncing && !_disposed) notifyListeners();
     unawaited(flush());
   }
 
@@ -30,52 +33,68 @@ class SyncService extends ChangeNotifier {
     await database.writeOffline(value);
     _api.offline = value;
     if (!_disposed) notifyListeners();
-    if (!value) unawaited(flush());
+    if (!value) {
+      _runAgain = true;
+      unawaited(flush());
+    }
   }
 
   Future<void> flush() {
     if (_disposed) return Future.value();
-    // A save can land after the active pass took its SQLite snapshot.
-    _runAgain = true;
-    if (_active == null) {
-      _retry?.cancel();
-      _active = _drain();
-    }
+    final active = _active;
+    if (active != null) return active;
+    _retry?.cancel();
+    _active = _drain();
     notifyListeners();
     return _active!;
   }
 
   Future<void> _drain() async {
     try {
-      while (_runAgain && !_disposed) {
+      bool allSynced;
+      do {
         _runAgain = false;
-        var failed = false;
-        try {
-          for (final visit in await database.pending()) {
-            if (_disposed) return;
-            final error = await _send(visit);
-            await database.recordAttempt(visit, error: error);
-            if (error == null) {
-              _seconds = 2;
-            } else {
-              failed = true;
-            }
-            if (!_disposed) notifyListeners();
-          }
-        } catch (error) {
-          // A database error can leave an accepted visit unacknowledged.
-          debugPrint('Could not update the sync queue: $error');
-          failed = true;
-        }
-        if (failed && !_runAgain && !_disposed) {
-          _retry = Timer(Duration(seconds: _seconds), flush);
-          _seconds = min(60, _seconds * 2);
-        }
+        allSynced = await _syncPending();
+      } while (_runAgain && !_disposed);
+
+      if (!allSynced && !_disposed) {
+        _retry = Timer(Duration(seconds: _seconds), flush);
+        _seconds = min(60, _seconds * 2);
       }
     } finally {
       _active = null;
       if (!_disposed) notifyListeners();
     }
+  }
+
+  Future<bool> _syncPending() async {
+    final List<Visit> pending;
+    try {
+      pending = await database.pending();
+    } on Exception catch (error) {
+      debugPrint('Could not read the sync queue: $error');
+      return false;
+    }
+
+    var allSynced = true;
+    for (final visit in pending) {
+      if (_disposed) break;
+      final error = await _send(visit);
+      try {
+        await database.recordAttempt(visit, error: error);
+        if (error == null) {
+          _seconds = 2;
+        } else {
+          allSynced = false;
+        }
+        if (!_disposed) notifyListeners();
+      } on Exception catch (error) {
+        // A lost local acknowledgement is safe to retry with the same ID.
+        debugPrint('Could not update sync status: $error');
+        allSynced = false;
+      }
+    }
+    return allSynced;
   }
 
   Future<String?> _send(Visit visit) async {
