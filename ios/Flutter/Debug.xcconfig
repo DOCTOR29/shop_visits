@@ -1,4 +1,4 @@
 #include "Generated.xcconfig"
 
 // Xcode 27's lipo rejects Flutter's multi-architecture verification command.
-EXCLUDED_ARCHS[sdk=iphonesimulator27*] = $(inherited) x86_64
+ARCHS[sdk=iphonesimulator27*] = arm64
