@@ -1,60 +1,57 @@
 # Shop Visits
 
-A two-screen Flutter app for logging shop visits during a day with patchy signal.
-With Flutter stable and an Android or iOS device selected, run `flutter run`.
-The simulated server runs inside the app.
+Field agents can log a visit offline and see today's visits, newest first.
+With Flutter stable (Dart 3.12+) and a booted Android or iOS device, run
+`flutter run`. The server stub runs inside the app.
 
-## Try offline mode in a minute
+## Try it in a minute
 
-1. Turn on **Simulate offline**. Log two visits, choosing an outcome for each.
+1. Start with an empty queue. Turn on **Simulate offline** and save two visits.
 2. Look for **2 visits waiting to sync** and **Retrying — No connection**.
-   Tap **Sync now** to try again immediately.
-3. Force-quit and reopen the app. The offline switch and both visits should remain.
-4. Turn the switch off. Both rows should show **Synced** within a few seconds.
+   When **Sync now** becomes available, tap it to retry immediately.
+3. Force-quit and reopen. Both visits and the offline setting should remain.
+4. Turn the switch off. Both rows should change to **Synced** automatically.
 
-## How it works
+## How sync works
 
-Save waits for a SQLite insert. If that fails, the form keeps its values.
-A visit with no `syncedAt` is pending. Today's list uses local midnight boundaries
-over UTC timestamps. The pending count includes earlier days.
+Save waits for SQLite to commit. If the insert fails, the form keeps its input.
+A null `syncedAt` means pending. The list uses local midnight boundaries over
+UTC timestamps. The summary also counts pending visits from earlier days.
 
-Startup, resume, save, **Sync now**, coming online and a retry timer all call
-`flush()`. Concurrent calls share one operation. Saving or coming online during a
-pass requests another scan so new work cannot get stranded. A failure leaves the
-row pending and processing continues. One timer retries after 2, 4, 8, 16, 32
-then 60 seconds. Success resets the delay. A drained queue has no retry timer.
+**Rule 4 — one flush at a time.** Startup, resume, save, manual retry, coming
+online and the retry timer call `flush()`. Callers share the active operation.
+A save sets `_runAgain` after the insert commits. Even if the last send is in
+progress, the loop scans SQLite again before it exits.
 
-Delivery is at least once. The stub commits a receipt keyed by the phone-generated
-ID before the client records success. A lost reply can cause another send, but
-the unique ID prevents a second receipt. No in-progress flag survives a crash.
+Each pass reads pending IDs, then loads and sends each visit independently.
+A failed visit stays pending. One timer backs off from 2 seconds to 60 seconds
+between failed passes. Success resets the delay. An empty queue needs no retry timer.
 
-## Checks
+**Rule 7 — at-least-once delivery.** The stub commits a receipt keyed by the
+visit ID before the client sets `syncedAt`. If the app dies in between, startup
+sends the same ID. The unique key prevents a second receipt. Two separately
+entered visits get different IDs, even if the details match.
 
-Run `flutter test`. Tests use `sqflite_common_ffi` for real SQLite and `fake_async`
-to advance retry timers without sleeping. They cover failure isolation, retries,
-lost replies, concurrent saves and flushes, reopening a file, midnight rollover
-and preserving form input on a failed write.
+## Checks and limits
 
-Flutter stable 3.44.2 passed `dart format .`, `flutter analyze` and all ten tests.
-The Android emulator retained both pending visits across force-stop and synced
-both after reconnecting. The iPhone 17 simulator launched to the empty list.
-The iOS debug simulator build also passed.
+Run `flutter test`. Tests use `sqflite_common_ffi` for real SQLite and
+`fake_async` to exercise backoff without waiting. On Flutter stable 3.44.2,
+formatting, analysis and all 14 tests passed from a fresh local clone.
+The Android API 36 emulator passed the walkthrough above. The iOS debug
+build launched on the iPhone 17 simulator. iOS targets 15+ and debug builds
+with the iOS 27 simulator SDK use arm64 for Xcode compatibility.
 
-## Limits and next step
-
-The stub keeps receipts on the same phone. Uninstalling can erase all data.
-Sync runs only while the app is running. A separate one-shot timer refreshes the
-list at local midnight without starting sync. The app recalculates the next
-midnight on resume. iOS targets 15+ and debug builds with the iOS 27 simulator SDK use
-arm64 to work around Xcode's architecture check.
-
-Next, replace the stub with an endpoint that enforces the same unique visit ID.
+The stub stores only receipt IDs on this phone. Uninstalling can erase all data.
+Next, a real server would need to store the visit and enforce the same unique ID.
 
 ## Codex use
 
-Codex proposed the plan, implemented the approved design, wrote the tests,
-ran the checks above and drafted this README.
+Codex proposed the plan, implemented the approved design, reviewed fresh clones,
+wrote and ran the tests, recorded the Android walkthrough and drafted this README.
 
 ## One thing I'd change
 
-TODO
+If an agent gets signal back after closing the app, their visits wait until they
+reopen it. I'd schedule the same SQLite queue with WorkManager on Android and
+BGTaskScheduler on iOS. The OS would decide when it runs, so I'd keep the
+foreground retry path and make sure both workers share the same sync guard.
